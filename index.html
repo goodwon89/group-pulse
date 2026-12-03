@@ -71,7 +71,9 @@ function initialState(){
   };
 }
 let memoryState = initialState();
+let memoryOnly = false;
 function readState(){
+  if(memoryOnly) return memoryState;
   const raw = readStorage(KEY);
   try{return raw ? JSON.parse(raw) : memoryState}catch{return memoryState}
 }
@@ -86,7 +88,7 @@ let toastTimer;
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const chip = (label, style='') => `<span class="chip ${style}">${esc(label)}</span>`;
 const fmt = (number, digits=1) => number.toFixed(digits);
-const scopeCompany = (item) => role === 'admin' || item.company === COMPANY;
+const scopeCompany = (item, actor=role) => actor === 'admin' || item.company === COMPANY;
 function notify(message){
   $('notice').textContent = message;
   $('notice').hidden = false;
@@ -98,7 +100,8 @@ async function mutate(change){
     const state = readState();
     const message = change(state);
     memoryState = state;
-    if(!writeStorage(KEY,JSON.stringify(state))) notify('이 브라우저에서는 저장이 제한되어 현재 화면에서만 유지됩니다.');
+    memoryOnly = !writeStorage(KEY,JSON.stringify(state));
+    if(memoryOnly) notify('이 브라우저에서는 저장이 제한되어 현재 화면에서만 유지됩니다.');
     else if(message) notify(message);
     render();
   };
@@ -129,7 +132,7 @@ function checkin(state){
     ?? state.questions.find((item)=>item.active && (item.company==='그룹 전체'||item.company===COMPANY));
   const rate = (118 + Number(!!response?.score)) / 160 * 100;
   const remaining = 128 - 118 - Number(!!response?.score);
-  const content = response ? `<section class="card checkin"><div class="split"><span class="label">데일리 펄스</span>${chip(response.score ? '응답 완료':'건너뜀','accent')}</div><h2 class="question">${response.score ? '오늘의 응답을 기록했어요.':'오늘의 체크인을 건너뛰었어요.'}</h2><p class="muted">${response.score ? '마이 리포트에서 나의 응답 추이를 확인할 수 있어요.':'다음 영업일에 새 문항이 열립니다.'}</p><div class="divider"></div><button class="primary" data-nav="${response.ticket ? 'inbox':'report'}">${response.ticket ? '익명 대화 열기':'마이 리포트 보기'}</button></section>`
+  const content = response ? `<section class="card checkin"><div class="split"><span class="label">데일리 펄스</span>${chip(response.score ? '응답 완료':'건너뜀','accent')}</div><h2 class="question">${response.score ? '오늘의 응답을 기록했어요.':'오늘의 체크인을 건너뛰었어요.'}</h2><p class="muted">${response.score ? '마이 리포트에서 나의 응답 추이를 확인할 수 있어요.':'다시 체험하려면 하단의 데모 초기화를 사용하세요.'}</p><div class="divider"></div><button class="primary" data-nav="${response.ticket ? 'inbox':'report'}">${response.ticket ? '익명 대화 열기':'마이 리포트 보기'}</button></section>`
     : !question ? '<section class="card checkin"><h2>현재 배정된 체크인이 없어요.</h2></section>'
     : `<section class="card checkin"><div class="split"><span class="label">데일리 펄스</span>${chip(question.topic)}</div><h2 class="question">${esc(question.title)}</h2>
       <form id="check-form" data-question="${esc(question.id)}"><fieldset style="border:0;padding:0;margin:0;min-width:0"><legend class="sr-only">1점부터 5점까지 선택</legend>
@@ -144,13 +147,15 @@ function checkin(state){
 function report(state){
   const items=personalItems(state);
   const values=items.map(x=>x.value).filter(x=>x!=null);
+  const records=reportScores.map(item=>({...item,topic:'업무 에너지'}));
+  if(state.response?.score) records.push({label:'12.03',value:state.response.score,topic:state.response.topic??'체크인'});
   return heading('마이 리포트','나의 업무 에너지와 최근 체크인 기록입니다.')+
-    `<div class="summary"><section class="card"><h3>최근 4주 평균</h3><div class="kpi">${fmt(values.reduce((a,b)=>a+b,0)/values.length)} <small>/ 5</small></div></section><section class="card"><h3>응답 기록</h3><div class="kpi">${values.length} <small>회</small></div></section><section class="card"><h3>오늘 상태</h3><div class="kpi">${state.response?.score?'완료':state.response?'건너뜀':'참여 전'}</div></section></div>
-    <section class="card"><h2>주별 추이</h2>${chart(items,5)}<div class="divider"></div><div class="table-scroll"><table><thead><tr><th>일자</th><th>업무 에너지 점수</th></tr></thead><tbody>${[...items].reverse().map(x=>`<tr><td>${x.label}</td><td>${x.value??'—'}</td></tr>`).join('')}</tbody></table></div></section>`;
+    `<div class="summary"><section class="card"><h3>최근 4주 평균</h3><div class="kpi">${fmt(values.reduce((a,b)=>a+b,0)/values.length)} <small>/ 5</small></div></section><section class="card"><h3>응답 기록</h3><div class="kpi">${records.length} <small>회</small></div></section><section class="card"><h3>오늘 상태</h3><div class="kpi">${state.response?.score?'완료':state.response?'건너뜀':'참여 전'}</div></section></div>
+    <section class="card"><h2>주별 추이</h2>${chart(items,5)}<div class="divider"></div><div class="table-scroll"><table><thead><tr><th>일자</th><th>진단 주제</th><th>점수</th></tr></thead><tbody>${records.reverse().map(x=>`<tr><td>${x.label}</td><td>${esc(x.topic)}</td><td>${x.value}</td></tr>`).join('')}</tbody></table></div></section>`;
 }
-function visibleTickets(state){
-  if(role==='emp') return state.tickets.filter(t=>t.own);
-  if(role==='hr'||role==='admin') return state.tickets.filter(scopeCompany);
+function visibleTickets(state, actor=role){
+  if(actor==='emp') return state.tickets.filter(t=>t.own);
+  if(actor==='hr'||actor==='admin') return state.tickets.filter(item=>scopeCompany(item,actor));
   return [];
 }
 function inbox(state){
@@ -187,8 +192,8 @@ function playbook(state){
   return heading('액션 플레이북','업무 에너지와 심리적 안전감에 대한 팀 대화 가이드입니다.')+
     `<section class="card"><div class="split"><h2>15분 팀 회고</h2>${chip(state.playbookDone?'실행 완료':'실행 전',state.playbookDone?'accent':'')}</div><ol><li>최근 업무가 집중된 상황을 각자 한 가지씩 공유합니다.</li><li>함께 조정할 우선순위 한 가지를 정합니다.</li><li>다음 회의에서 바뀐 점을 확인합니다.</li></ol>${role==='team'?'<button class="primary" data-action="playbook">실행 기록 '+(state.playbookDone?'취소':'남기기')+'</button>':''}</section>`;
 }
-function questionAllowed(q){
-  return role==='admin'||(role==='hr'&&q.layer==='이슈 문항'&&q.company===COMPANY);
+function questionAllowed(q, actor=role){
+  return actor==='admin'||(actor==='hr'&&q.layer==='이슈 문항'&&q.company===COMPANY);
 }
 function questions(state){
   const rows=state.questions.filter(q=>q.company==='그룹 전체'||scopeCompany(q));
@@ -203,7 +208,7 @@ function rewardTier(r){
   return rate>=80?'아메리카노':'—';
 }
 function rewards(state){
-  const rows=state.rewards.filter(scopeCompany);
+  const rows=state.rewards.filter(item=>scopeCompany(item));
   return heading('쿠폰 정산','11월 · 출근 영업일 기준 응답률과 정산 상태를 확인하세요.')+
     `<section class="card"><div class="table-scroll"><table><thead><tr><th>팀</th><th>응답/출근일</th><th>참여율</th><th>전월</th><th>보상</th><th>정산</th></tr></thead><tbody>${rows.map(r=>`<tr><th>${esc(r.team)}</th><td>${r.responses} / ${r.eligible}</td><td>${fmt(rewardRate(r))}%</td><td>${r.previous}%</td><td>${rewardTier(r)}</td><td>${r.approved?chip('승인 완료','accent'):rewardTier(r)==='—'?'—':`<button class="ghost" data-reward="${r.id}">정산 승인</button>`}</td></tr>`).join('')}</tbody></table></div></section>`;
 }
@@ -240,14 +245,16 @@ document.addEventListener('click',event=>{
   if(d.action==='skip'&&role==='emp'&&page==='checkin'){void record(0,'');return}
   if(d.action==='playbook'&&role==='team'){void mutate(state=>{state.playbookDone=!state.playbookDone;return '실행 상태를 저장했습니다.'});return}
   if(d.questionToggle&&page==='questions'){
+    const actor=role;
     void mutate(state=>{
-      const q=state.questions.find(item=>item.id===d.questionToggle&&questionAllowed(item));
+      const q=state.questions.find(item=>item.id===d.questionToggle&&questionAllowed(item,actor));
       if(q){q.active=!q.active;return '문항 상태를 저장했습니다.'}
     });
   }
   if(d.reward&&page==='rewards'){
+    const actor=role;
     void mutate(state=>{
-      const r=state.rewards.find(item=>item.id===d.reward&&scopeCompany(item));
+      const r=state.rewards.find(item=>item.id===d.reward&&scopeCompany(item,actor));
       if(r&&rewardTier(r)!=='—'){r.approved=true;return '쿠폰 정산을 승인했습니다.'}
     });
   }
@@ -262,21 +269,23 @@ document.addEventListener('submit',event=>{
     if(Number.isInteger(value)&&value>=1&&value<=5) void record(value,String(data.get('comment')??'').trim(),form.dataset.question);
   }
   if(form.id==='reply-form'&&page==='inbox'){
+    const actor=role;
     const body=String(data.get('reply')??'').trim();
     if(!body){notify('답장 내용을 입력하세요.');return}
     void mutate(state=>{
-      const ticket=visibleTickets(state).find(t=>t.id===form.dataset.ticket);
-      if(ticket){ticket.messages.push({sender:roles[role],body});return '답장을 보냈습니다.'}
+      const ticket=visibleTickets(state,actor).find(t=>t.id===form.dataset.ticket);
+      if(ticket){ticket.messages.push({sender:roles[actor],body});return '답장을 보냈습니다.'}
     });
   }
   if(form.id==='question-form'&&(role==='hr'||role==='admin')){
     const title=String(data.get('title')??'').trim();
     const topic=String(data.get('topic')??'').trim();
     const layer=String(data.get('layer')??'');
-    const allowed=role==='admin'?['고정 코어','순환 진단','이슈 문항']:['이슈 문항'];
+    const actor=role;
+    const allowed=actor==='admin'?['고정 코어','순환 진단','이슈 문항']:['이슈 문항'];
     if(!title||!topic||!allowed.includes(layer)){notify('진단 주제와 문항을 입력하세요.');return}
     void mutate(state=>{
-      state.questions.push({id:crypto.randomUUID(),title,topic,layer,company:role==='hr'?COMPANY:'그룹 전체',active:true});
+      state.questions.push({id:crypto.randomUUID(),title,topic,layer,company:actor==='hr'?COMPANY:'그룹 전체',active:true});
       return '문항을 등록했습니다.';
     });
   }
@@ -307,7 +316,11 @@ $('theme').addEventListener('click',()=>{
   const dark=document.documentElement.dataset.theme!=='dark';
   writeStorage(themeKey,dark?'dark':'light');applyTheme(dark);
 });
-$('reset').addEventListener('click',()=>$('reset-dialog').showModal());
+$('reset').addEventListener('click',()=>{
+  const dialog=$('reset-dialog');
+  dialog.returnValue='';
+  dialog.showModal();
+});
 $('reset-dialog').addEventListener('close',()=>{
   if($('reset-dialog').returnValue!=='reset')return;
   score=0;
@@ -315,7 +328,26 @@ $('reset-dialog').addEventListener('close',()=>{
   startedAt=performance.now();
   void mutate(state=>{Object.assign(state,initialState());return '데모 데이터를 초기화했습니다.'});
 });
-window.addEventListener('storage',event=>{if(event.key===KEY)render()});
+window.addEventListener('storage',event=>{
+  if(event.key!==KEY || memoryOnly) return;
+  const form=document.querySelector('#main form');
+  const fields=Array.from(form?.querySelectorAll('input,textarea,select')??[]);
+  const drafts=fields.filter(field=>field.type!=='radio').map(field=>({
+    name:field.name,value:field.value,focused:field===document.activeElement,
+    start:field.selectionStart,end:field.selectionEnd
+  }));
+  render();
+  const next=form && $(form.id);
+  if(!next || next.dataset.question!==form.dataset.question || next.dataset.ticket!==form.dataset.ticket) return;
+  for(const draft of drafts){
+    const field=next.elements.namedItem(draft.name);
+    field.value=draft.value;
+    if(draft.focused){
+      field.focus({preventScroll:true});
+      if(draft.start!=null) field.setSelectionRange(draft.start,draft.end);
+    }
+  }
+});
 render();
 </script>
 </body>
