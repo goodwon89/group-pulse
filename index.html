@@ -18,7 +18,7 @@ main.wrap{padding-block:40px 48px;min-height:70vh}.page-head{display:flex;justif
 <body>
 <header class="header"><div class="wrap"><div class="mast">
 <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Group <em>Pulse</em></div>
-<div class="tools"><select id="role" aria-label="데모 역할 전환"><option value="emp">구성원</option><option value="team">팀장</option><option value="division">본부장·실장</option><option value="hr">그룹사 HR</option><option value="admin">총괄 관리자</option></select><button class="icon ghost" id="theme" type="button" aria-label="다크 모드 전환" aria-pressed="false">◐</button></div>
+<div class="tools"><select id="role" aria-label="데모 역할 전환"><option value="emp">구성원</option><option value="team">팀장</option><option value="division">본부장·실장</option><option value="hr">그룹사 HR</option><option value="admin">인재경영실</option></select><button class="icon ghost" id="theme" type="button" aria-label="다크 모드 전환" aria-pressed="false">◐</button></div>
 </div><nav id="nav" class="nav" aria-label="주 메뉴"></nav></div></header>
 <main id="main" class="wrap"></main>
 <footer class="footer"><div class="wrap split"><span class="meta">Group Pulse · 가상 데이터 체험용 · 입력 내용은 이 브라우저에 저장됩니다.</span><button class="ghost" id="reset" type="button">데모 초기화</button></div></footer>
@@ -31,7 +31,7 @@ const KEY = 'group-pulse.demo.v1';
 const DEMO_DAY = '2026-12-03';
 const COMPANY = '샘플 그룹사 A';
 const TEAM = '사업기획팀';
-const roles = {emp:'구성원',team:'팀장',division:'본부장·실장',hr:'그룹사 HR',admin:'총괄 관리자'};
+const roles = {emp:'구성원',team:'팀장',division:'본부장·실장',hr:'그룹사 HR',admin:'인재경영실'};
 const pages = {
   emp:{checkin:'오늘의 체크인',report:'마이 리포트',inbox:'익명 대화'},
   team:{dashboard:'팀 대시보드',playbook:'액션 플레이북'},
@@ -46,13 +46,19 @@ const orgRows = [
   {company:COMPANY,division:'고객사업본부',team:'고객경험팀',n:11,score:4.12,previous:3.90},
   {company:'샘플 그룹사 B',division:'사업본부',team:'사업운영팀',n:9,score:3.71,previous:3.60},
 ];
+const QUESTION_SETUP_VERSION = 1;
+const SAFETY_QUESTION_ID = 'q-rotation';
+const ROTATING_QUESTION = {
+  id:'q-leadership-feedback',layer:'순환 진단',company:'그룹 전체',
+  topic:'리더십 피드백',title:'직속 리더에게 업무를 개선하는 데 도움이 되는 피드백을 받고 있나요?',active:true
+};
 const themeQuery = window.matchMedia('(prefers-color-scheme: dark)');
 const themeKey = 'group-pulse.theme';
 function readStorage(key){try{return localStorage.getItem(key)}catch{return null}}
 function writeStorage(key,value){try{localStorage.setItem(key,value);return true}catch{return false}}
 function initialState(){
   return {
-    response:null,playbookDone:false,
+    questionSetupVersion:QUESTION_SETUP_VERSION,response:null,playbookDone:false,
     tickets:[
       {id:'AN-1042',company:COMPANY,own:true,red:false,topic:'업무 에너지',messages:[{sender:'구성원',body:'최근 업무가 집중돼 우선순위를 조율하고 싶습니다.'},{sender:'그룹사 HR',body:'상황을 알려주셔서 감사합니다. 어떤 일정이 가장 부담스러운지 말씀해 주실 수 있을까요?'}]},
       {id:'AN-1051',company:COMPANY,own:false,red:true,topic:'심리적 안전감',messages:[{sender:'구성원',body:'회의 과정의 반복적인 폭언에 대해 상담을 받고 싶습니다.'}]},
@@ -60,7 +66,8 @@ function initialState(){
     ],
     questions:[
       {id:'q-core',layer:'고정 코어',company:'그룹 전체',topic:'업무 에너지',title:'오늘 업무를 시작할 에너지가 충분한가요?',active:true},
-      {id:'q-rotation',layer:'순환 진단',company:'그룹 전체',topic:'심리적 안전감',title:'팀에서 어려움을 편하게 공유할 수 있나요?',active:true},
+      {id:SAFETY_QUESTION_ID,layer:'고정 코어',company:'그룹 전체',topic:'심리적 안전감',title:'팀에서 어려움을 편하게 공유할 수 있나요?',active:true},
+      {...ROTATING_QUESTION},
       {id:'q-ad-hoc',layer:'이슈 문항',company:COMPANY,topic:'사내 제도',title:'최근 타운홀에서 궁금했던 점을 해결했나요?',active:true}
     ],
     rewards:[
@@ -75,7 +82,17 @@ let memoryOnly = false;
 function readState(){
   if(memoryOnly) return memoryState;
   const raw = readStorage(KEY);
-  try{return raw ? JSON.parse(raw) : memoryState}catch{return memoryState}
+  if(!raw) return memoryState;
+  try{
+    const state=JSON.parse(raw);
+    if((state.questionSetupVersion??0)<QUESTION_SETUP_VERSION){
+      const safety=state.questions.find(item=>item.id===SAFETY_QUESTION_ID);
+      if(safety) safety.layer='고정 코어';
+      if(!state.questions.some(item=>item.id===ROTATING_QUESTION.id)) state.questions.push({...ROTATING_QUESTION});
+      state.questionSetupVersion=QUESTION_SETUP_VERSION;
+    }
+    return state;
+  }catch{return memoryState}
 }
 let role = 'emp';
 let page = 'checkin';
@@ -198,6 +215,7 @@ function questionAllowed(q, actor=role){
 function questions(state){
   const rows=state.questions.filter(q=>q.company==='그룹 전체'||scopeCompany(q));
   return heading('문항 관리','문항을 등록하고 노출 상태를 관리하세요.')+
+    '<p class="notice">운영 계획은 고정 코어 20% · 순환 진단 60% · 이슈 문항 20%입니다. 데모에서는 활성 코어 문항을 우선 표시합니다.</p>'+
     `<div class="board"><section class="card"><h2>문항 목록</h2><ul class="items">${rows.map(q=>`<li><div class="split"><div>${chip(q.layer)} <span class="meta">${esc(q.company)}</span></div>${chip(q.active?'활성':'비활성',q.active?'accent':'')}</div><p style="margin-top:10px">${esc(q.title)}</p>${questionAllowed(q)?`<button class="ghost" data-question-toggle="${esc(q.id)}">${q.active?'비활성화':'활성화'}</button>`:''}</li>`).join('')}</ul></section>
     <section class="card"><h2>문항 등록</h2><form id="question-form"><label class="field">문항 유형<select name="layer">${(role==='admin'?['고정 코어','순환 진단','이슈 문항']:['이슈 문항']).map(x=>`<option>${x}</option>`).join('')}</select></label><label class="field">진단 주제<input name="topic" required maxlength="45"></label><label class="field">문항<input name="title" required maxlength="140"></label><button type="submit" class="primary">문항 등록</button></form></section></div>`;
 }
